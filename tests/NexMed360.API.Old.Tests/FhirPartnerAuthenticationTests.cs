@@ -75,7 +75,11 @@ public class FhirPartnerAuthenticationTests
         Assert.Equal(401, context.Response.StatusCode);
         Assert.Equal("ApiKey", context.Response.Headers.WWWAuthenticate.ToString());
         Assert.Equal("no-store", context.Response.Headers.CacheControl.ToString());
-        Assert.Equal(0, context.Response.Body.Length);
+        context.Response.Body.Position = 0;
+        var body = await new StreamReader(context.Response.Body).ReadToEndAsync();
+        Assert.Contains("OperationOutcome", body);
+        Assert.DoesNotContain(Fixture.Key, body);
+        Assert.DoesNotContain(Fixture.KeyHash, body);
     }
 
     [Fact]

@@ -18,7 +18,10 @@ public class PatientRepository(ApplicationDbContext context) : IPatientRepositor
         return (from patient in context.Patients.IgnoreQueryFilters().AsNoTracking()
             join person in context.People on patient.PersonId equals person.Id
             where (!filter.PatientId.HasValue || patient.Id == filter.PatientId)
-                && (string.IsNullOrEmpty(name) || (person.FirstName + " " + person.LastName).ToLower().Contains(name))
+                && (string.IsNullOrEmpty(name) || (filter.NameStartsWith
+                    ? person.FirstName.ToLower().StartsWith(name) || person.LastName.ToLower().StartsWith(name)
+                        || (person.FirstName + " " + person.LastName).ToLower().StartsWith(name)
+                    : (person.FirstName + " " + person.LastName).ToLower().Contains(name)))
                 && (string.IsNullOrEmpty(email) || person.Email != null && person.Email.ToLower() == email)
             orderby patient.Id
             select new PatientIdentityDto(patient.Id, person.FirstName, person.LastName, patient.BirthDate, patient.Gender, person.Email))

@@ -28,7 +28,7 @@ public class MigrationCompatibilityTests
             Path.Combine(AppContext.BaseDirectory, "Compatibility", "endpoints.json")),
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
         var actual = typeof(UsersController).Assembly.GetTypes()
-            .Where(type => type.IsSubclassOf(typeof(ControllerBase)))
+            .Where(type => type.IsSubclassOf(typeof(ControllerBase)) && type.Namespace == typeof(UsersController).Namespace)
             .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
                 .Where(method => method.IsDefined(typeof(HttpMethodAttribute)))
                 .Select(method =>

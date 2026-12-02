@@ -48,18 +48,12 @@ public sealed class FhirPartnerAuthenticationHandler(IOptionsMonitor<Authenticat
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
-        Response.StatusCode = 401;
         Response.Headers.WWWAuthenticate = "ApiKey";
-        Response.Headers.CacheControl = "no-store";
-        return Task.CompletedTask;
+        return FhirJson.WriteOutcome(Response, 401, "A valid partner API key is required.");
     }
 
     protected override Task HandleForbiddenAsync(AuthenticationProperties properties)
-    {
-        Response.StatusCode = 403;
-        Response.Headers.CacheControl = "no-store";
-        return Task.CompletedTask;
-    }
+        => FhirJson.WriteOutcome(Response, 403, "This partner cannot access this resource.");
 
     private static Task<AuthenticateResult> Rejected() => Task.FromResult(AuthenticateResult.Fail("Partner authentication failed."));
 }

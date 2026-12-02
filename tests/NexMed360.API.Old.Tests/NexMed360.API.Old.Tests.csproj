@@ -9,6 +9,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.1" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.1" />
     <PackageReference Include="xunit.v3" Version="3.2.2" />
@@ -25,5 +26,6 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <Content Include="Compatibility/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../docs/fhir/extensions/*.json" Link="FhirExtensions/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

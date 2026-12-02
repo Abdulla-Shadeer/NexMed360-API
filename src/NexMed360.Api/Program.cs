@@ -137,6 +137,7 @@ public class Program
             app.UseCors(opt => opt.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
         }
 
+        app.UseMiddleware<FhirRequestMiddleware>();
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseMiddleware<GlobalExceptionMiddleware>();

@@ -1080,7 +1080,9 @@ public class WorkspaceAccessTests
         foreach (var method in controller.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly).Where(method => method.IsDefined(typeof(HttpMethodAttribute))))
         {
             Assert.All(controller.GetCustomAttributes<AuthorizeAttribute>().Concat(method.GetCustomAttributes<AuthorizeAttribute>()), attribute => Assert.Null(attribute.Roles));
-            if (!exceptions.Contains(controller.Name + "." + method.Name)) Assert.NotNull(method.GetCustomAttribute<WorkspaceAttribute>());
+            var partnerRoute = controller.GetCustomAttributes<AuthorizeAttribute>().Concat(method.GetCustomAttributes<AuthorizeAttribute>())
+                .Any(attribute => attribute.Policy == NexMed360.Infrastructure.Fhir.FhirPartnerAuthentication.Policy);
+            if (!partnerRoute && !exceptions.Contains(controller.Name + "." + method.Name)) Assert.NotNull(method.GetCustomAttribute<WorkspaceAttribute>());
         }
     }
 

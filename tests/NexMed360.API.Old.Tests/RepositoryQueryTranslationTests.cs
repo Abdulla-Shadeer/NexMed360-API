@@ -14,6 +14,7 @@ public class RepositoryQueryTranslationTests
 {
     [Theory]
     [InlineData("ExchangePatients")]
+    [InlineData("ExchangePatientPrefixes")]
     [InlineData("ExchangeRecords")]
     [InlineData("ExchangePrescription")]
     [InlineData("ExchangeAuthors")]
@@ -49,6 +50,7 @@ public class RepositoryQueryTranslationTests
         Task RunQuery() => query switch
         {
             "ExchangePatients" => new PatientRepository(context).SearchIdentities(new(Name: "test", Email: "test@example.test", Count: 5)),
+            "ExchangePatientPrefixes" => new PatientRepository(context).SearchIdentities(new(Name: "test", Count: 5, NameStartsWith: true)),
             "ExchangeRecords" => new ClinicalRecordRepository(context).GetForExchange(id, Guid.NewGuid()),
             "ExchangePrescription" => new ClinicalRecordRepository(context).FindForPrescriptionExchange(id, Guid.NewGuid()),
             "ExchangeAuthors" => new ClinicalRecordRepository(context).GetForAuthorExchange("instance-b", id, practitionerId: Guid.NewGuid()),

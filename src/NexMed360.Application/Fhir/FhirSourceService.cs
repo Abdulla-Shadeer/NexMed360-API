@@ -61,6 +61,7 @@ public sealed class FhirSourceService(FhirPartnerAccess partner, IPatientReposit
         if (record == null || !await CanRead(record)) return NotFound();
         var prescription = record.Prescriptions?.FirstOrDefault(row => row.Id == id && row.OrganizationId == partner.LocalOrganizationId);
         if (prescription == null) return NotFound();
+        prescription.ClinicalRecord = record;
         return prescription;
     }
 

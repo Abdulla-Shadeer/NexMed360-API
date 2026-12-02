@@ -268,12 +268,14 @@ Recorded on 21 November 2026: **363 non-PostgreSQL API tests, 83 UI tests, UI Ty
 
 ### Request flow
 
-Authentication and access checks are implemented. The FHIR controller and response mapping come in step 3.
+Current flow for protected FHIR read/search requests. `/fhir/metadata` is public when FHIR is enabled, over HTTPS.
 
 ```mermaid
 flowchart TD
     A[Incoming HTTPS request with X-Api-Key] --> B[Routing selects endpoint and policy]
-    B --> C[Authentication middleware: default JWT scheme]
+    B --> Gate{FHIR enabled, HTTPS and JSON accepted?}
+    Gate -- No --> Stop[OperationOutcome: stop request]
+    Gate -- Yes --> C[Authentication middleware: default JWT scheme]
     C --> D[Authorization middleware: FhirPartner policy]
     D --> E[Partner handler checks HTTPS, settings, enabled partner and API key hash]
     E --> F{Partner authenticated?}
@@ -282,7 +284,7 @@ flowchart TD
     G --> H[Exception middleware wraps remaining execution]
     H --> I[MVC binds and validates input]
     I --> J[WorkspaceFilter: skip portal workspace loading]
-    J --> K[FHIR controller: step 3]
+    J --> K[FHIR controller]
     K --> L{FhirSourceService: operation allowed?}
     L -- No --> V[403: stop request]
     L -- patients.search --> M[Patient repository: limited identity search]
@@ -291,7 +293,7 @@ flowchart TD
     O -- No --> V
     O -- Yes --> P[Clinical repository: load patient records from source organization]
     P --> Q[Domain checks: visibility, dates and approval cutoff]
-    M --> R[Controller maps and returns FHIR response: step 3]
+    M --> R[Map, validate and return FHIR JSON]
     Q --> R
 ```
 
@@ -303,10 +305,37 @@ FhirPartnerAccess holds the authenticated PartnerId, LocalOrganizationId, Remote
 
 Portal authentication remains JWT bearer. Partner keys do not authenticate normal portal routes, and portal JWTs do not satisfy the partner policy. WorkspaceFilter skips portal workspace loading for endpoints protected by the partner policy; authentication is enforced before the filter runs.
 
-FhirSourceService is the source-side application boundary for the next step's FHIR controller. `patients.search` allows bounded patient identity search/read (name, birth date, gender, email, Patient ID), without account/person IDs or medical data. `records.read` requires fresh approval for the exact patient/partner and restricts records to the configured local source organization. Domain checks enforce published visibility, record-date bounds, known creation dates, approval cutoffs, expiry, and revocation. Prescriptions inherit parent-record restrictions and must themselves have been created before approval. A valid key or a local-organization sharing approval alone does not grant external clinical access.
+FhirSourceService is the source-side application boundary for FHIR reads. `patients.search` allows bounded patient identity search/read (name, birth date, gender, email, Patient ID), without account/person IDs or medical data. `records.read` requires fresh approval for the exact patient/partner and restricts records to the configured local source organization. Domain checks enforce published visibility, record-date bounds, known creation dates, approval cutoffs, expiry, and revocation. Prescriptions inherit parent-record restrictions and must themselves have been created before approval. A valid key or a local-organization sharing approval alone does not grant external clinical access.
 
 Organization/practitioner/role details require a related readable record. Historical inactive practitioners/assignments can still identify the author of permitted care. All database reads use the corresponding patient, clinical-record, sharing, organization, practitioner-role, or practitioner repository. No FHIR-specific read store or query folder was added.
 
 Review path: FhirPartnerAuthentication/Handler and DI -> FhirPartnerAccess/operations -> WorkspaceFilter -> RecordSharingRequest consent methods -> FhirSourceService -> repository reads -> FhirPartnerAuthenticationTests/FhirSourceAccessTests and PostgreSQL query translation tests.
 
 Recorded on 21 November 2026: **402 non-PostgreSQL API tests passed**. Tests exercise actual scheme/policy registration, JWT isolation, trusted organization binding, invalid/disabled keys, consent states, cutoffs, fresh revocation/expiry, minimum discovery fields, and guarded author/prescription reads. Real query translation stops before opening a PostgreSQL connection. Seventeen dedicated PostgreSQL cases were excluded because no test connection was configured. No application database or running API/browser was used. The UI and schema are unchanged; no migration is needed. Public FHIR endpoints/serialization follow in step 3, and outbound/sharing-request calls follow in step 4.
+
+## FHIR R4 endpoints: plan step 3
+
+Uses Firely `Hl7.Fhir.R4` 6.8.0. Enable and configure the existing Fhir settings first. Except for metadata, every endpoint requires the peer's `X-Api-Key` over HTTPS. Portal JWTs do not grant FHIR access.
+
+| GET endpoint | Supported operation |
+| --- | --- |
+| `/fhir/metadata` | Public CapabilityStatement: R4 version, resources, operations, search parameters and API-key security. |
+| `/fhir/Patient/{id}` or `/fhir/Patient` | Read or search by `name`, `email`, `identifier`, `_id`; requires `patients.search`. |
+| `/fhir/Condition/{id}` or `/fhir/Condition?patient={id}` | Read or search approved diagnoses; requires `records.read` and active patient/partner consent. |
+| `/fhir/MedicationRequest/{id}` or `/fhir/MedicationRequest?patient={id}` | Read or search approved prescriptions with the same consent checks. |
+| `/fhir/Organization/{id}`, `/fhir/Practitioner/{id}`, `/fhir/PractitionerRole/{id}` | Supporting source/author details linked to permitted records. |
+
+Search rules:
+
+- Patient names use case-insensitive prefix matching; email uses an exact case-insensitive match. Include at least one identity filter. Identifier accepts a GUID or `IdentifierSystem|GUID`; an unknown system or conflicting IDs returns an empty search Bundle.
+- Clinical searches require one `patient`: a GUID, `Patient/GUID`, or an absolute patient URL from this server. Another server's URL is rejected. Consent is checked again on every request, before paging.
+- `_count` is 1–30 (default 20); `_offset` is 0–10000. Results are searchset Bundles with stable ID ordering and self/next links. Clinical totals count only permitted rows; patient totals are omitted. Follow returned links. Links use configured PublicBaseUrl, never the caller's Host header.
+- Unsupported/repeated parameters return 400. JSON is supported through `Accept: application/fhir+json` or `_format=json`; XML returns 406. Authentication failures, missing resources, unsupported methods, and unexpected errors use OperationOutcome. All FHIR responses use `Cache-Control: no-store`.
+
+For example, send `X-Api-Key` with `GET /fhir/Patient?name=Mary&_count=10`, then use the returned Patient ID with `GET /fhir/Condition?patient=Patient/{id}` after source-side patient approval. The source's existing approval inbox can handle seeded external requests; partner request creation and outbound calls are step 4.
+
+[Mapping and extension definitions](docs/fhir/README.md) explain source attribution, date extensions and prescription fields. This implements the advertised base R4 subset; no national profile or full-profile certification is claimed. No remote writes, record copies, migration or UI changes are included in this step.
+
+Review: FhirController -> FhirResourceMapper/FhirCapabilities/FhirJson -> FhirRequestMiddleware and its Program registration -> authentication/global exception responses -> FhirEndpointTests/FhirResourceMappingTests. The existing source service still owns permission/consent checks; patient repository changes add FHIR prefix searches while preserving existing portal search behavior.
+
+Recorded on 24 November 2026: **446 non-PostgreSQL API tests passed**, including HTTP tests using the real authentication, filters, services and repositories against an isolated EF in-memory database. Resources and extension definitions were parsed and structurally validated with Firely R4. Tests cover key/JWT isolation, consent rejection/revocation, source/patient boundaries, paging, canonical links, resource references, status/intent codes and FHIR errors. PostgreSQL query translation was checked without opening a connection. Seventeen dedicated PostgreSQL tests were excluded. No application database, live API/browser or two-instance exchange was used; that full demonstration remains in later steps. Verification used a separate build folder and public NuGet feed to avoid local build-output and private-feed issues. Existing package/code warnings remain.
