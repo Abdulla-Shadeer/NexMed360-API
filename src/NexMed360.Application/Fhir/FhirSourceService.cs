@@ -14,8 +14,8 @@ public sealed class FhirSourceService(FhirPartnerAccess partner, IPatientReposit
     public async Task<Result<List<PatientIdentityDto>>> SearchPatients(PatientIdentityFilter filter)
     {
         if (!partner.Has(FhirOperations.PatientsSearch)) return Denied();
-        if (filter.Offset < 0 || filter.Offset > 10000 || filter.Count < 1 || filter.Count > 30)
-            return BadRequest("Choose a page size from 1 to 30 and a valid offset.");
+        if (!FhirPagingRules.IsValidPage(filter.Offset, filter.Count))
+            return BadRequest(FhirPagingRules.InvalidPageMessage);
         var name = filter.Name?.Trim();
         var email = filter.Email?.Trim();
         if (!filter.PatientId.HasValue && string.IsNullOrEmpty(name) && string.IsNullOrEmpty(email))
@@ -23,6 +23,51 @@ public sealed class FhirSourceService(FhirPartnerAccess partner, IPatientReposit
         if (name?.Length > 200 || email?.Length > 320 || filter.PatientId == Guid.Empty)
             return BadRequest("Check the patient search values.");
         return await patients.SearchIdentities(filter with { Name = name, Email = email });
+    }
+
+    public async Task<Result<FhirPageDto<PatientIdentityDto>>> SearchPatientPage(PatientIdentityFilter filter)
+    {
+        var result = await SearchPatients(filter);
+        if (!result.IsSuccess) return result.Error!;
+        var page = new FhirPageDto<PatientIdentityDto> { Items = result.Data! };
+        var nextOffset = filter.Offset + filter.Count;
+        if (page.Items.Count == filter.Count && FhirPagingRules.IsValidPage(nextOffset, filter.Count))
+        {
+            var probe = await SearchPatients(filter with { Offset = nextOffset, Count = 1 });
+            if (!probe.IsSuccess) return probe.Error!;
+            if (probe.Data!.Count > 0) page.NextOffset = nextOffset;
+        }
+        return page;
+    }
+
+    public async Task<Result<FhirPageDto<ClinicalRecord>>> GetConditionsPage(Guid patientId, int offset, int count)
+    {
+        if (!FhirPagingRules.IsValidPage(offset, count)) return BadRequest(FhirPagingRules.InvalidPageMessage);
+        var result = await GetRecords(patientId);
+        if (!result.IsSuccess) return result.Error!;
+        return CreatePage(result.Data!.OrderBy(record => record.Id).ToList(), offset, count);
+    }
+
+    public async Task<Result<FhirPageDto<Prescription>>> GetPrescriptionsPage(Guid patientId, int offset, int count)
+    {
+        if (!FhirPagingRules.IsValidPage(offset, count)) return BadRequest(FhirPagingRules.InvalidPageMessage);
+        var result = await GetRecords(patientId);
+        if (!result.IsSuccess) return result.Error!;
+        var prescriptions = new List<Prescription>();
+        foreach (var record in result.Data!)
+        {
+            if (record.Prescriptions != null) prescriptions.AddRange(record.Prescriptions);
+        }
+        return CreatePage(prescriptions.OrderBy(prescription => prescription.Id).ToList(), offset, count);
+    }
+
+    // Paging happens after consent filtering; the API only formats this approved page as FHIR.
+    private static FhirPageDto<T> CreatePage<T>(List<T> records, int offset, int count)
+    {
+        var page = new FhirPageDto<T> { Items = records.Skip(offset).Take(count).ToList(), Total = records.Count };
+        var nextOffset = offset + count;
+        if (nextOffset < records.Count && FhirPagingRules.IsValidPage(nextOffset, count)) page.NextOffset = nextOffset;
+        return page;
     }
 
     public async Task<Result<PatientIdentityDto>> GetPatient(Guid id)

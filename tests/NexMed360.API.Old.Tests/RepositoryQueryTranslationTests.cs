@@ -13,6 +13,8 @@ namespace NexMed360.API.Old.Tests;
 public class RepositoryQueryTranslationTests
 {
     [Theory]
+    [InlineData("ExternalPatientLink")]
+    [InlineData("ExternalPatientByRemoteId")]
     [InlineData("ExchangePatients")]
     [InlineData("ExchangePatientPrefixes")]
     [InlineData("ExchangeRecords")]
@@ -49,6 +51,8 @@ public class RepositoryQueryTranslationTests
         // Execute the real repository query. Translation errors occur before connection opening.
         Task RunQuery() => query switch
         {
+            "ExternalPatientLink" => new ExternalPatientLinkRepository(context).Find("instance-b", id),
+            "ExternalPatientByRemoteId" => new ExternalPatientLinkRepository(context).FindByExternalId("instance-b", "external-123"),
             "ExchangePatients" => new PatientRepository(context).SearchIdentities(new(Name: "test", Email: "test@example.test", Count: 5)),
             "ExchangePatientPrefixes" => new PatientRepository(context).SearchIdentities(new(Name: "test", Count: 5, NameStartsWith: true)),
             "ExchangeRecords" => new ClinicalRecordRepository(context).GetForExchange(id, Guid.NewGuid()),

@@ -37,7 +37,8 @@ public class ApplicationWorkflowTests
         using var scope = provider.CreateScope();
         foreach (var type in new[] { typeof(IAuthService), typeof(IUserService), typeof(IPatientService), typeof(IOrganizationService),
                      typeof(IAppointmentService), typeof(IPractitionerScheduleService), typeof(ISearchService), typeof(IOverviewService),
-                     typeof(IDbInitializerService), typeof(IRegistrationTransactions), typeof(IIdentityGateway) })
+                     typeof(IDbInitializerService), typeof(IRegistrationTransactions), typeof(IIdentityGateway),
+                     typeof(NexMed360.Application.Fhir.IFhirExchangeService), typeof(NexMed360.Application.Fhir.IFhirPartnerSharingService) })
             Assert.NotNull(scope.ServiceProvider.GetRequiredService(type));
     }
 

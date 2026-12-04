@@ -1,12 +1,9 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace NexMed360.Application.Patients;
 
 public sealed class CreateRecordSharingRequestDto
 {
     public Guid PatientId { get; set; }
     public Guid PractitionerRoleId { get; set; }
-    [Required, MaxLength(1000)]
     public string Purpose { get; set; } = "";
     public DateOnly? RecordFromDate { get; set; }
     public DateOnly? RecordToDate { get; set; }

@@ -332,10 +332,69 @@ Search rules:
 - `_count` is 1–30 (default 20); `_offset` is 0–10000. Results are searchset Bundles with stable ID ordering and self/next links. Clinical totals count only permitted rows; patient totals are omitted. Follow returned links. Links use configured PublicBaseUrl, never the caller's Host header.
 - Unsupported/repeated parameters return 400. JSON is supported through `Accept: application/fhir+json` or `_format=json`; XML returns 406. Authentication failures, missing resources, unsupported methods, and unexpected errors use OperationOutcome. All FHIR responses use `Cache-Control: no-store`.
 
-For example, send `X-Api-Key` with `GET /fhir/Patient?name=Mary&_count=10`, then use the returned Patient ID with `GET /fhir/Condition?patient=Patient/{id}` after source-side patient approval. The source's existing approval inbox can handle seeded external requests; partner request creation and outbound calls are step 4.
+For example, send `X-Api-Key` with `GET /fhir/Patient?name=Mary&_count=10`, then use the returned Patient ID with `GET /fhir/Condition?patient=Patient/{id}` after source-side patient approval. The source patient approves partner requests through the existing sharing inbox. The step 4 endpoints below create those requests and retrieve their status.
 
 [Mapping and extension definitions](docs/fhir/README.md) explain source attribution, date extensions and prescription fields. This implements the advertised base R4 subset; no national profile or full-profile certification is claimed. No remote writes, record copies, migration or UI changes are included in this step.
 
 Review: FhirController -> FhirResourceMapper/FhirCapabilities/FhirJson -> FhirRequestMiddleware and its Program registration -> authentication/global exception responses -> FhirEndpointTests/FhirResourceMappingTests. The existing source service still owns permission/consent checks; patient repository changes add FHIR prefix searches while preserving existing portal search behavior.
 
 Recorded on 24 November 2026: **446 non-PostgreSQL API tests passed**, including HTTP tests using the real authentication, filters, services and repositories against an isolated EF in-memory database. Resources and extension definitions were parsed and structurally validated with Firely R4. Tests cover key/JWT isolation, consent rejection/revocation, source/patient boundaries, paging, canonical links, resource references, status/intent codes and FHIR errors. PostgreSQL query translation was checked without opening a connection. Seventeen dedicated PostgreSQL tests were excluded. No application database, live API/browser or two-instance exchange was used; that full demonstration remains in later steps. Verification used a separate build folder and public NuGet feed to avoid local build-output and private-feed issues. Existing package/code warnings remain.
+
+## Outbound FHIR exchange: plan step 4
+
+Portal endpoints use JWT authentication, an organization workspace, and `clinical-records.read`. The configured partner must belong to that workspace's organization. Creating a sharing request also requires one of the caller's active practitioner assignments. Patient mode and platform mode cannot use these work endpoints.
+
+All paths below start with `/api/v1/FhirExchange`:
+
+| Method / path | Purpose |
+| --- | --- |
+| GET `/Partners` | Available enabled connections, with names/contact and organization IDs. No keys or secret references. |
+| GET `/Partners/{partnerId}/Patients` | Peer search using `Name`, `Email`, `Identifier`, `Count` and `Offset`. Returns minimum demographics and an optional NextOffset. |
+| GET or POST `/Partners/{partnerId}/Patients/{localPatientId}/Link` | Read the link or explicitly confirm an ExternalPatientId. Names/emails never auto-link patients. Repeated confirmation of the same link succeeds; conflicting links return 409. |
+| POST `/Partners/{partnerId}/Patients/{localPatientId}/SharingRequests` | Request sharing using PractitionerRoleId, Purpose, optional RecordFromDate/RecordToDate, and AccessExpiresOn. The backend loads requester details from that assignment/profile. |
+| GET `/Partners/{partnerId}/Patients/{localPatientId}/SharingRequests` | Load current request statuses from the source. |
+| GET `/Partners/{partnerId}/Patients/{localPatientId}/History` | Fetch current permitted diagnoses, prescriptions, source organization and authors. Requires a confirmed link; the source still checks patient consent. |
+
+The source exposes a separate application API: POST `/api/partner/record-sharing` creates a pending request; GET `/api/partner/record-sharing/Patients/{sourcePatientId}` returns only the authenticated partner's requests. Both use the partner policy and `sharing.request` operation. These are not FHIR Consent endpoints. Source patients approve, reject or revoke through the existing RecordSharing API/inbox. Remote organization/practitioner IDs are never inserted into local foreign keys.
+
+History retrieval:
+
+```mermaid
+flowchart LR
+    A[Portal JWT and workspace] --> B[Exchange service: permissions and confirmed patient link]
+    B --> C[Peer client: backend API key]
+    C --> D[Source: partner access and patient consent]
+    D --> E[Infrastructure: parse FHIR and check resource URLs]
+    E --> F[Application: check patient and source, follow pages, assemble history]
+    F --> G[Read-only history response]
+```
+
+Connection setup:
+
+- `Partners[].BaseUrl` is the peer **application root**, for example `https://localhost:7102`, without `/fhir`. PublicBaseUrl remains this instance's full FHIR URL. A deployment path prefix is allowed; set the two values consistently.
+- On A, the `instance-b` entry's outgoing secret must match the incoming hash on B's `instance-a` entry. Each side's LocalOrganizationId is in its own database; RemoteOrganizationId is the peer's source organization. AllowedOperations controls what the peer may call on this server.
+- Supply the raw outgoing key through the backend configuration key named by OutgoingApiKeySecretName, such as `Fhir__Secrets__InstanceB__OutgoingApiKey`. Missing keys, disabled connections and invalid settings stop outgoing calls. Never put raw keys in browser requests or committed files. HTTPS certificate checks remain enabled.
+
+Only confirmed identity links are saved locally. Requests/status and clinical history are fetched live; clinical records are not copied into recipient-owned tables or persistent caches. The response preserves source/author IDs, visit/follow-up dates, prescription status/intent, dosage text, daily frequency and long-term-use flags.
+
+The client disables redirects and cookies, sends no portal JWT/workspace headers, and accepts only configured peer resource/search URLs. Infrastructure checks FHIR types, resource IDs and extension formats. Each HTTP call has a 20-second timeout and 2 MiB response limit. Application checks patient/source relationships and limits history to 20 pages/500 resources per clinical type. Invalid, looping or oversized results fail instead of returning a partial history. Errors use simple messages without forwarding raw partner bodies or credentials.
+
+Review: FhirPagingRules/RecordSharingRequestRules -> FhirExchangeService/FhirHistoryService/FhirSourceService -> IFhirPartnerClient/FhirPageDto -> FhirPartnerClient/FhirResponseMapper -> controllers/WorkspaceFilter -> repositories -> FhirApplicationRuleTests/FhirPartnerClientTests/FhirExchangeFlowTests. All database access stays in repositories; Firely/HTTP types stay outside Application and Domain.
+
+Recorded on 2 December 2026: **495 non-PostgreSQL API tests passed**. Two isolated in-memory HTTP hosts exercised both directions through real JWT/workspace filters, partner authentication, confirmed links, source patient approval/revocation, current status reads and live history. Tests verify that clinical rows are not copied, duplicate/conflicting links behave correctly, and unauthorized workspaces/practitioner assignments are rejected. Stubbed-peer tests cover wrong patient/source/author references, unsafe host/port/path/query/fragment links, paging loops, malformed FHIR, missing medicine/status, secret rotation, redirects, size limits and outages. Repository queries were translated with Npgsql without opening a connection. The 17 dedicated PostgreSQL tests were excluded; no application database, live ports/browser or separate running processes were used. No migration or UI change is needed for this batch. Existing package/code warnings remain. Review and commit this step before step 5 UI integration.
+
+
+### Validation ownership and simple implementation
+
+Updated on 4 December 2026. Each rule has one owning layer:
+
+| Layer | Responsibility in this FHIR flow |
+| --- | --- |
+| Domain | Existing consent state and record-access rules. |
+| Application | Workspace/partner permissions, practitioner assignment, search and sharing inputs, paging limits, patient/source relationships, and history assembly. |
+| API | Authentication wiring, workspace selection, query parsing, and HTTP/FHIR response formatting. FHIR portal actions load the workspace; Application checks permission. |
+| Infrastructure | HTTP calls, credentials, timeouts/response size, FHIR parsing, trusted resource URLs, and repository persistence. |
+
+`FhirPagingRules` defines page limits once. `FhirHistoryService` follows pages and combines plain DTOs; `FhirPartnerClient` makes individual calls without applying application policy. Local and partner sharing services reuse `RecordSharingRequestRules`. Existing consent checks stay in Domain. The mapper uses Firely for parsing and maps supported fields without application authorization or paging limits.
+
+Verified after this refactor: **517 non-PostgreSQL API tests passed**. Tests cover application rules using plain DTOs, transport behavior, both-direction exchange, workspace permissions, confirmed links, consent/revocation, malformed responses and outages. The 17 dedicated PostgreSQL cases were excluded; the application database and live browser were not exercised. No UI, schema or package changes were needed.

@@ -44,5 +44,5 @@
   "practitionerSchedule/ViewPractitionerScheduleDto.cs": "d755877d9763cf132c7c12a2607516dbd92be25781882fb9dc575dfdeb226f6c",
   "practitionerSchedule/ViewSessionHistoryDto.cs": "a2e6482650810110d5b7945fdc6ea589bad76c62bbd7db025962ee60acafeb38",
   "practitionerSchedule/ViewSessionSlotDto.cs": "cb36d304070c927dd43089c24c432e616290dbdc831b9304bb5aa7fb9e66f589",
-  "Patient/RecordSharingDto.cs": "9110af94967ddc078a6b7d45fcf0fb6ab32a4bd84f9478ddc1e504a87d3d2ef0"
+  "Patient/RecordSharingDto.cs": "0fa7de76fbd6c4d9c869dd008e4772eb8f6c23054778b3a63d4b200430a00faa"
 }

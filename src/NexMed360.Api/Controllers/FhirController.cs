@@ -20,9 +20,6 @@ namespace NexMed360Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class FhirController : ControllerBase
 {
-    private const int MaxPageSize = 30;
-    private const int MaxOffset = 10000;
-
     private readonly IFhirSourceService sourceService;
     private readonly FhirOptions settings;
     private readonly FhirResourceMapper resourceMapper;
@@ -69,7 +66,7 @@ public sealed class FhirController : ControllerBase
             return CreateErrorResponse(400, queryError);
 
         if (!TryGetPaging(out var offset, out var pageSize))
-            return CreateErrorResponse(400, "Choose _count from 1 to 30 and _offset from 0 to 10000.");
+            return CreateErrorResponse(400, "Provide whole numbers for _count and _offset.");
 
         Guid? patientId = null;
         var idValue = GetQueryValue("_id");
@@ -111,39 +108,19 @@ public sealed class FhirController : ControllerBase
             Count: pageSize,
             NameStartsWith: true);
 
-        var result = await sourceService.SearchPatients(filter);
+        var result = await sourceService.SearchPatientPage(filter);
         if (!result.IsSuccess)
             return CreateErrorResponse(result.Error!);
 
         // Check partner access before returning an empty result for conflicting identity filters.
         var patients = new List<Resource>();
         if (identityFiltersDoNotMatch)
-            return CreateSearchBundle("Patient", patients, offset, pageSize, hasNextPage: false);
+            return CreateSearchBundle("Patient", patients, offset, pageSize);
 
-        foreach (var patient in result.Data!)
+        foreach (var patient in result.Data!.Items)
             patients.Add(resourceMapper.Patient(patient));
 
-        // If this page is full, check for one more patient before adding a next-page link.
-        var hasNextPage = false;
-        var nextOffset = offset + pageSize;
-        if (patients.Count == pageSize && nextOffset <= MaxOffset)
-        {
-            var nextPageFilter = new PatientIdentityFilter(
-                Name: filter.Name,
-                Email: filter.Email,
-                PatientId: filter.PatientId,
-                Offset: nextOffset,
-                Count: 1,
-                NameStartsWith: true);
-
-            var nextPage = await sourceService.SearchPatients(nextPageFilter);
-            if (!nextPage.IsSuccess)
-                return CreateErrorResponse(nextPage.Error!);
-
-            hasNextPage = nextPage.Data!.Count > 0;
-        }
-
-        return CreateSearchBundle("Patient", patients, offset, pageSize, hasNextPage);
+        return CreateSearchBundle("Patient", patients, offset, pageSize, result.Data.NextOffset);
     }
 
     [HttpGet("Condition/{id}")]
@@ -253,46 +230,31 @@ public sealed class FhirController : ControllerBase
             return CreateErrorResponse(400, queryError);
 
         if (!TryGetPaging(out var offset, out var pageSize))
-            return CreateErrorResponse(400, "Choose _count from 1 to 30 and _offset from 0 to 10000.");
+            return CreateErrorResponse(400, "Provide whole numbers for _count and _offset.");
 
         var patientReference = GetQueryValue("patient");
         if (!TryParsePatientReference(patientReference, out var patientId))
             return CreateErrorResponse(400, "Provide patient as a GUID, Patient/GUID, or a patient URL from this FHIR server.");
 
-        var result = await sourceService.GetRecords(patientId);
-        if (!result.IsSuccess)
-            return CreateErrorResponse(result.Error!);
-
-        // The service checks consent before we select a page or count the results.
         var resources = new List<Resource>();
         if (returnPrescriptions)
         {
-            var prescriptions = new List<Prescription>();
-            foreach (var record in result.Data!)
-            {
-                if (record.Prescriptions != null)
-                    prescriptions.AddRange(record.Prescriptions);
-            }
-
-            var prescriptionPage = prescriptions.OrderBy(prescription => prescription.Id).Skip(offset).Take(pageSize);
-            foreach (var prescription in prescriptionPage)
+            var result = await sourceService.GetPrescriptionsPage(patientId, offset, pageSize);
+            if (!result.IsSuccess) return CreateErrorResponse(result.Error!);
+            foreach (var prescription in result.Data!.Items)
                 resources.Add(resourceMapper.MedicationRequest(prescription));
-
-            var hasNextPage = offset + pageSize < prescriptions.Count;
-            return CreateSearchBundle("MedicationRequest", resources, offset, pageSize, hasNextPage, prescriptions.Count);
+            return CreateSearchBundle("MedicationRequest", resources, offset, pageSize, result.Data.NextOffset, result.Data.Total);
         }
 
-        var records = result.Data!;
-        var recordPage = records.OrderBy(record => record.Id).Skip(offset).Take(pageSize);
-        foreach (var record in recordPage)
+        var conditions = await sourceService.GetConditionsPage(patientId, offset, pageSize);
+        if (!conditions.IsSuccess) return CreateErrorResponse(conditions.Error!);
+        foreach (var record in conditions.Data!.Items)
             resources.Add(resourceMapper.Condition(record));
-
-        var hasMoreRecords = offset + pageSize < records.Count;
-        return CreateSearchBundle("Condition", resources, offset, pageSize, hasMoreRecords, records.Count);
+        return CreateSearchBundle("Condition", resources, offset, pageSize, conditions.Data.NextOffset, conditions.Data.Total);
     }
 
     private IActionResult CreateSearchBundle(string resourceType, List<Resource> resources,
-        int offset, int pageSize, bool hasNextPage, int? total = null)
+        int offset, int pageSize, int? nextOffset = null, int? total = null)
     {
         var queryParameters = new Dictionary<string, string?>(StringComparer.Ordinal);
         foreach (var parameter in Request.Query)
@@ -327,10 +289,10 @@ public sealed class FhirController : ControllerBase
             bundle.Entry.Add(entry);
         }
 
-        var nextOffset = offset + pageSize;
-        if (hasNextPage && nextOffset <= MaxOffset)
+        // Application already selected the next page; this block only builds its FHIR URL.
+        if (nextOffset.HasValue)
         {
-            queryParameters["_offset"] = nextOffset.ToString(CultureInfo.InvariantCulture);
+            queryParameters["_offset"] = nextOffset.Value.ToString(CultureInfo.InvariantCulture);
             var nextLink = new Bundle.LinkComponent
             {
                 RelationString = "next",
@@ -375,23 +337,18 @@ public sealed class FhirController : ControllerBase
         return values[0]?.Trim();
     }
 
+    // HTTP parsing only. Application validates the numeric values.
     private bool TryGetPaging(out int offset, out int pageSize)
     {
         offset = 0;
-        pageSize = 20;
+        pageSize = FhirPagingRules.DefaultPageSize;
 
         var offsetValue = GetQueryValue("_offset");
         if (offsetValue != null && !int.TryParse(offsetValue, out offset))
             return false;
 
-        if (offset < 0 || offset > MaxOffset)
-            return false;
-
         var countValue = GetQueryValue("_count");
         if (countValue != null && !int.TryParse(countValue, out pageSize))
-            return false;
-
-        if (pageSize < 1 || pageSize > MaxPageSize)
             return false;
 
         return true;

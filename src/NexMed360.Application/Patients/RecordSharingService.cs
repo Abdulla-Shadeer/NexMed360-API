@@ -23,16 +23,10 @@ public sealed class RecordSharingService(IRecordSharingRepository data, IPatient
             return ApiError.From(ErrorCode.USR_NotFound, "Patient not found.");
         if (!await data.PatientHasPortalAccess(dto.PatientId))
             return ApiError.From(ErrorCode.SYS_BadRequest, "This patient needs a portal account before they can approve sharing.", 409);
-        if (string.IsNullOrWhiteSpace(dto.Purpose) || dto.Purpose.Trim().Length > 1000)
-            return ApiError.From(ErrorCode.SYS_BadRequest, "Enter a purpose of up to 1000 characters.");
-        if (dto.RecordFromDate.HasValue && dto.RecordToDate.HasValue && dto.RecordFromDate > dto.RecordToDate)
-            return ApiError.From(ErrorCode.SYS_BadRequest, "The from date must be on or before the to date.");
-
         var now = DateTime.UtcNow;
-        var accessExpiresOn = dto.AccessExpiresOn ?? DateOnly.FromDateTime(now.AddDays(30));
-        var expiresAt = accessExpiresOn.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc);
-        if (expiresAt <= now)
-            return ApiError.From(ErrorCode.SYS_BadRequest, "Choose an access expiry in the future.");
+        var error = RecordSharingRequestRules.Validate(dto.Purpose, dto.RecordFromDate, dto.RecordToDate, dto.AccessExpiresOn, now);
+        if (error != null) return error;
+        var expiresAt = RecordSharingRequestRules.GetExpiresAt(dto.AccessExpiresOn, now);
 
         var request = new RecordSharingRequest
         {

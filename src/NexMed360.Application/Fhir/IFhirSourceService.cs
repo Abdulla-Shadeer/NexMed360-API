@@ -8,6 +8,9 @@ namespace NexMed360.Application.Fhir;
 public interface IFhirSourceService
 {
     Task<Result<List<PatientIdentityDto>>> SearchPatients(PatientIdentityFilter filter);
+    Task<Result<FhirPageDto<PatientIdentityDto>>> SearchPatientPage(PatientIdentityFilter filter);
+    Task<Result<FhirPageDto<ClinicalRecord>>> GetConditionsPage(Guid patientId, int offset, int count);
+    Task<Result<FhirPageDto<Prescription>>> GetPrescriptionsPage(Guid patientId, int offset, int count);
     Task<Result<PatientIdentityDto>> GetPatient(Guid id);
     Task<Result<List<ClinicalRecord>>> GetRecords(Guid patientId);
     Task<Result<ClinicalRecord>> GetRecord(Guid id);

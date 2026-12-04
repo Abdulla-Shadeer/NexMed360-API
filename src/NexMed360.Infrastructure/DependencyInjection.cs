@@ -54,6 +54,13 @@ public static class DependencyInjection
         });
         services.AddFhirPartnerAuthentication();
         services.AddScoped<IFhirSourceService, FhirSourceService>();
+        services.AddScoped<IFhirExchangeService, FhirExchangeService>();
+        services.AddScoped<IFhirHistoryService, FhirHistoryService>();
+        services.AddScoped<IFhirPartnerSharingService, FhirPartnerSharingService>();
+        services.AddScoped<IExternalPatientLinkRepository, ExternalPatientLinkRepository>();
+        services.AddHttpClient<IFhirPartnerClient, FhirPartnerClient>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
         services.AddScoped<IPractitionerRepository, PractitionerRepository>();
         services.AddScoped<IOverviewRepository, OverviewRepository>();
         services.AddScoped<ISearchRepository, SearchRepository>();

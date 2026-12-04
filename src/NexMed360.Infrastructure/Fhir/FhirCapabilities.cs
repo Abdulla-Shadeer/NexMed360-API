@@ -1,4 +1,5 @@
 using Hl7.Fhir.Model;
+using NexMed360.Application.Fhir;
 
 namespace NexMed360.Infrastructure.Fhir;
 
@@ -47,7 +48,7 @@ public static class FhirCapabilities
             result.Interaction.Add(new() { Code = CapabilityStatement.TypeRestfulInteraction.SearchType });
             result.SearchParam.Add(Search("_count", SearchParamType.Number));
             result.SearchParam.Add(Search("_offset", SearchParamType.Number));
-            result.Documentation += " GET search only; _count is 1-30 and _offset is 0-10000. Repeated and unsupported parameters return 400.";
+            result.Documentation += $" GET search only; _count is 1-{FhirPagingRules.MaxPageSize} and _offset is 0-{FhirPagingRules.MaxOffset}. Repeated and unsupported parameters return 400.";
         }
         return result;
     }

@@ -10,9 +10,10 @@ using NexMed360Api.Common.ApplicationErrors;
 namespace NexMed360Api.Common;
 
 [AttributeUsage(AttributeTargets.Method)]
-public sealed class WorkspaceAttribute(string modes, string? permission = null, bool assignment = false) : Attribute
+public sealed class WorkspaceAttribute(string? modes = null, string? permission = null, bool assignment = false) : Attribute
 {
-    public string[] Modes { get; } = modes.Split(',');
+    // With no restrictions, load the workspace and let the application service check access.
+    public string[] Modes { get; } = modes?.Split(',') ?? [];
     public string? Permission { get; } = permission;
     public bool Assignment { get; } = assignment;
 }
@@ -41,7 +42,8 @@ public sealed class WorkspaceFilter(WorkspaceService service, WorkspaceAccess ac
             var key = context.HttpContext.Request.Headers["X-Workspace"].ToString();
             var workspace = await service.Resolve(userId, key);
 
-            if (workspace == null || !requiredAttribute.Modes.Contains(workspace.Mode)
+            if (workspace == null
+                || requiredAttribute.Modes.Length > 0 && !requiredAttribute.Modes.Contains(workspace.Mode)
                 || workspace.Mode == WorkspaceModes.Work && requiredAttribute.Permission != null && !requiredAttribute.Permission.Split(',').Any(workspace.Permissions.Contains)
                 || requiredAttribute.Assignment && workspace.PractitionerRoleIds.Count == 0 && !workspace.PractitionerRoleId.HasValue)
             {
